@@ -5,7 +5,7 @@
   var D = window.WBData, C = window.CVSS;
   var KEY = 'bbw.v1', AKEY = 'bbw.gemini';
   var state = load();
-  var ui = { tab: 'program', open: {}, out: {}, outOpen: {}, notesOpen: {}, sheet: null, repId: null, filter: 'all', q: '', aiBusy: false, aiOut: '', aiTarget: null, undo: null };
+  var ui = { tab: 'program', open: {}, out: {}, outOpen: {}, recon: {}, notesOpen: {}, sheet: null, repId: null, filter: 'all', q: '', aiBusy: false, aiOut: '', aiTarget: null, undo: null };
 
   /* ---------- helpers ---------- */
   function uid(p) { return p + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3); }
@@ -355,6 +355,19 @@
       (list.length ? list.map(assetCard).join('') : '<div class="empty"><b>Nothing matches</b>Clear the filter to see every asset.</div>');
   }
 
+  function reconSection(a) {
+    var st = ui.recon[a.id] || { lines: [], state: 'idle' };
+    return '<div class="sect"><div class="sect-b" id="recon-body-' + a.id + '">' +
+      '<div class="row" style="justify-content:space-between;align-items:flex-start">' +
+        '<div style="min-width:0"><div class="cmd-t">Checks that run in this tab</div>' +
+        '<div class="cmd-look">Certificate transparency (crt.sh, hostsearch as fallback), DNS and CNAME resolution (dns.google) and takeover fingerprinting. Public APIs, no install, nothing leaves this tab.</div></div>' +
+        '<button type="button" class="btn primary sm" data-recon="' + a.id + '"' + (st.state === 'running' ? ' disabled' : '') + '>' + (st.state === 'running' ? 'Running…' : 'Run checks') + '</button>' +
+      '</div>' +
+      '<div class="recon-log" id="recon-' + a.id + '"' + (st.lines.length ? '' : ' hidden') + '>' + st.lines.map(function (l) { return '<div>' + esc(l) + '</div>'; }).join('') + '</div>' +
+      '<div class="cmd-look" style="margin-top:8px">Everything in the command sheet below runs on your machine, not here: subfinder, httpx, ffuf, nuclei, nmap.</div>' +
+      '</div></div>';
+  }
+
   var PHASES = [
     ['passive', 'Passive', 'Reads public data. Safe to run.'],
     ['active', 'Active', 'Sends probes to the target. Only if the policy allows it.'],
@@ -422,7 +435,7 @@
             '<input class="inp" data-anote="' + a.id + '" value="' + esc(a.note || '') + '" placeholder="Where it sits, what it is for, login you have" autocomplete="off"></label>' +
           '<button type="button" class="btn sm danger" data-del-asset="' + a.id + '" style="align-self:flex-end">Remove</button>' +
         '</div>' +
-        commandSection(a) + parserSection(a) +
+        reconSection(a) + commandSection(a) + parserSection(a) +
         cats.map(function (cat) {
           var items = groups[cat];
           var done = items.filter(function (c) { var st = a.checks[c.id] && a.checks[c.id].s; return st && st !== 'todo' && st !== 'testing'; }).length;
@@ -1142,6 +1155,39 @@
       }
       if (!t.closest('#menu')) el('menu').hidden = true;
 
+      if ((n = t.closest('[data-recon]'))) {
+        var ra = assetById(prog(), n.getAttribute('data-recon'));
+        if (!ra) return;
+        var rid = ra.id;
+        ui.recon[rid] = { lines: ['Starting on ' + ra.raw + ' …'], state: 'running' };
+        render();
+        var push = function (msg) {
+          var box = document.getElementById('recon-' + rid);
+          if (!box) return;
+          ui.recon[rid].lines.push(msg);
+          box.hidden = false;
+          box.innerHTML = ui.recon[rid].lines.map(function (l) { return '<div>' + esc(l) + '</div>'; }).join('');
+          box.scrollTop = box.scrollHeight;
+        };
+        window.WBRecon.check(ra, push).then(function (list) {
+          ra.cands = ra.cands || [];
+          var have = {};
+          ra.cands.forEach(function (c) { have[c.kind + '|' + c.value] = 1; });
+          var fresh = list.filter(function (c) { return !have[c.kind + '|' + c.value]; });
+          fresh.forEach(function (c) { c.id = 'c_' + Math.random().toString(36).slice(2, 8); c.status = 'new'; });
+          ra.cands = ra.cands.concat(fresh);
+          ui.recon[rid].state = 'idle';
+          ui.outOpen[rid] = true;
+          push(fresh.length + ' new leads added below. Accept the ones worth chasing.');
+          save(); render();
+          toast(fresh.length ? fresh.length + ' leads from the browser checks' : 'No new leads from those checks.');
+        }).catch(function (e) {
+          ui.recon[rid].state = 'idle';
+          push('Failed: ' + e.message);
+          render();
+        });
+        return;
+      }
       if ((n = t.closest('[data-copy-cmd]'))) { copyText(n.getAttribute('data-copy-cmd'), 'Command copied.'); return; }
       if ((n = t.closest('[data-parse]'))) {
         var ap = prog(), aa = assetById(ap, n.getAttribute('data-parse'));
@@ -1274,6 +1320,7 @@
     ui.notesOpen = ui.notesOpen || {};
     ui.out = ui.out || {};
     ui.outOpen = ui.outOpen || {};
+    ui.recon = ui.recon || {};
     bind();
     var qs = new URLSearchParams(location.search);
     if (qs.get('demo') === '1' && !state.programs.length) loadDemo();
