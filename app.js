@@ -198,6 +198,16 @@
     t._h = setTimeout(function () { t.hidden = true; }, 2600);
   }
 
+  function localize() {
+    if (!window.WBI18N) return;
+    if (location.search.indexOf('noloc=1') > -1) return;
+    WBI18N.localize(document.body);
+    var lb = document.querySelectorAll('.langs button');
+    Array.prototype.forEach.call(lb, function (b) {
+      b.classList.toggle('on', b.getAttribute('data-lang') === WBI18N.current());
+    });
+  }
+
   function renderChrome() {
     var sel = el('program-select');
     if (!state.programs.length) {
@@ -234,6 +244,7 @@
     else if (ui.tab === 'findings') v.innerHTML = viewFindings(p);
     else v.innerHTML = viewReport(p);
     renderSheet();
+    localize();
   }
 
   /* ---------- empty state ---------- */
@@ -555,6 +566,7 @@
     } else if (ui.sheet.type === 'ai') {
       root.innerHTML = aiSheet();
     }
+    localize();
   }
 
   function cvssSelect(f, k) {
@@ -1147,6 +1159,12 @@
       if (!t || !t.closest) return;
       var n;
 
+      var lg = t.closest('[data-lang]');
+      if (lg) {
+        WBI18N.apply(lg.getAttribute('data-lang'));
+        render();
+        return;
+      }
       if (t.closest('#menu-btn')) { var m = el('menu'); m.hidden = !m.hidden; el('menu-btn').setAttribute('aria-expanded', String(!m.hidden)); return; }
       if (t.closest('#menu')) {
         n = t.closest('[data-act]');
@@ -1317,6 +1335,7 @@
 
   /* ---------- boot ---------- */
   function init() {
+    if (window.WBI18N) WBI18N.apply(new URLSearchParams(location.search).get('lang') || WBI18N.stored());
     ui.notesOpen = ui.notesOpen || {};
     ui.out = ui.out || {};
     ui.outOpen = ui.outOpen || {};
