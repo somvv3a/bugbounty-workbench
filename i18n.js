@@ -613,20 +613,46 @@
     while ((n = walker.nextNode())) nodes.push(n);
     nodes.forEach(function (node) {
       var s = node.nodeValue, key = s.trim();
+      if (node._origText == null) node._origText = s;
       node.nodeValue = s.replace(key, AR[key]);
     });
     Array.prototype.forEach.call(root.querySelectorAll('[placeholder]'), function (el) {
       var k = el.getAttribute('placeholder');
-      if (AR[k]) el.setAttribute('placeholder', AR[k]);
+      if (AR[k]) {
+        if (el.getAttribute('data-orig-ph') == null) el.setAttribute('data-orig-ph', k);
+        el.setAttribute('placeholder', AR[k]);
+      }
     });
     Array.prototype.forEach.call(root.querySelectorAll('[aria-label]'), function (el) {
       var k = el.getAttribute('aria-label');
-      if (AR[k]) el.setAttribute('aria-label', AR[k]);
+      if (AR[k]) {
+        if (el.getAttribute('data-orig-al') == null) el.setAttribute('data-orig-al', k);
+        el.setAttribute('aria-label', AR[k]);
+      }
+    });
+  }
+
+  /* put the English text back when switching away from Arabic */
+  function restore(root) {
+    root = root || document.body;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    var n, list = [];
+    while ((n = walker.nextNode())) if (n._origText != null) list.push(n);
+    list.forEach(function (node) { node.nodeValue = node._origText; node._origText = null; });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-orig-ph]'), function (el) {
+      el.setAttribute('placeholder', el.getAttribute('data-orig-ph'));
+      el.removeAttribute('data-orig-ph');
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-orig-al]'), function (el) {
+      el.setAttribute('aria-label', el.getAttribute('data-orig-al'));
+      el.removeAttribute('data-orig-al');
     });
   }
 
   function apply(l) {
+    var was = lang;
     lang = (l === 'ar') ? 'ar' : 'en';
+    if (lang === 'en' && was !== 'en') { try { restore(document.body); } catch (e) { } }
     var dir = lang === 'ar' ? 'rtl' : 'ltr';
     document.documentElement.setAttribute('lang', lang);
     document.documentElement.setAttribute('dir', dir);
@@ -637,5 +663,5 @@
   function current() { return lang; }
   function stored() { try { return localStorage.getItem('bbw.lang') || 'en'; } catch (e) { return 'en'; } }
 
-  global.WBI18N = { t: t, localize: localize, apply: apply, current: current, stored: stored, AR: AR };
+  global.WBI18N = { t: t, localize: localize, restore: restore, apply: apply, current: current, stored: stored, AR: AR };
 })(window);
