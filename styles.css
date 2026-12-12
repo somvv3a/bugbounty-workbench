@@ -358,3 +358,5 @@ code.k{background:var(--panel-3);border:1px solid var(--line-2);border-radius:5p
   .mark{width:26px;height:26px}
   .prog-select{max-width:150px}
 }
+[dir="rtl"] .asset-raw{word-break:normal;overflow-wrap:anywhere}
+@media (max-width:560px){.prog-select{max-width:190px}}
