@@ -194,11 +194,151 @@
       rem:'Describe the fix in your own words: what the code should check, and where.' }
   ];
 
+  /* Command sheet per asset type: phase (passive/active/intrusive), the exact command, what to look for. */
+  var COMMANDS = {
+    web: [
+      { ph:'passive', t:'Fingerprint the stack', cmd:'whatweb -a 3 https://TARGET', look:'Old frameworks, server versions, admin paths in the plugins list.' },
+      { ph:'passive', t:'Read the headers and cookies', cmd:'curl -sI https://TARGET', look:'Missing HSTS, SameSite=None, a session cookie without HttpOnly, a stack that names itself.' },
+      { ph:'passive', t:'Collect old URLs', cmd:'gau TARGET --subs | anew urls.txt', look:'Endpoints that no longer exist in the UI but still answer.' },
+      { ph:'passive', t:'Crawl with JS parsing', cmd:'katana -u https://TARGET -jc -d 3 -o crawl.txt', look:'API calls the UI makes that are not linked anywhere.' },
+      { ph:'active', t:'Probe the hidden paths', cmd:'ffuf -u https://TARGET/FUZZ -w ~/wordlists/common.txt -mc 200,204,301,302,401,403 -rate 20', look:'200 and 403 both matter: 403 means it exists and you are not allowed.' },
+      { ph:'active', t:'Templated checks', cmd:'nuclei -l crawl.txt -severity low,medium,high,critical -rl 20 -o nuclei.txt', look:'Every hit is a lead, not a finding. Open the template and reproduce it by hand.' },
+      { ph:'intrusive', t:'Parameter discovery', cmd:'arjun -u https://TARGET/api/endpoint -m GET', look:'Hidden parameters that change the response. Needs a policy that allows fuzzing.' },
+      { ph:'intrusive', t:'Confirm a suspected injection', cmd:'sqlmap -u "https://TARGET/item?id=1" --batch --level=2 --risk=1 --technique=BE', look:'Only after a manual test suggests it. Keep risk at 1 and stop at the first confirmed read.' }
+    ],
+    api: [
+      { ph:'passive', t:'Fetch the contract', cmd:'curl -s https://api.TARGET/openapi.json | jq ".paths | keys"', look:'Routes the client never calls: admin, internal, v2 endpoints.' },
+      { ph:'passive', t:'List the auth surface', cmd:'curl -s -X POST https://api.TARGET/graphql -H "Content-Type: application/json" -d \'{"query":"{__schema{types{name}}}"}\'', look:'Internal types in the schema, mutations without obvious authorization.' },
+      { ph:'passive', t:'Watch a real session', cmd:'mitmproxy --mode regular -p 8080', look:'How the token is sent, what the client trusts, which ids are sequential.' },
+      { ph:'active', t:'Enumerate routes', cmd:'ffuf -u https://api.TARGET/v1/FUZZ -w ~/wordlists/api-endpoints.txt -mc all -fc 404 -rate 20', look:'Any route that answers without a token is worth a look.' },
+      { ph:'active', t:'Compare two accounts', cmd:'curl -s https://api.TARGET/v1/invoices/ID -H "Authorization: Bearer $ATTACKER_TOKEN"', look:'200 with another tenant data is the whole bug. Do it with two accounts you own.' },
+      { ph:'intrusive', t:'Method and content-type swaps', cmd:'curl -s -X PUT https://api.TARGET/v1/users/me -H "Content-Type: text/plain" -d \'{"role":"admin"}\'', look:'A 200 where the UI only allows GET, or a field that sticks.' }
+    ],
+    wildcard: [
+      { ph:'passive', t:'Enumerate subdomains', cmd:'subfinder -d TARGET -all -silent | anew subs.txt', look:'Anything that looks like dev, staging, admin, jenkins, internal.' },
+      { ph:'passive', t:'Resolve them', cmd:'dnsx -l subs.txt -a -resp -silent -o resolved.txt', look:'Hosts pointing at cloud providers: S3, Heroku, Azure, GitHub Pages.' },
+      { ph:'passive', t:'Fingerprint the live ones', cmd:'httpx -l subs.txt -title -tech-detect -status-code -silent -o live.txt', look:'Default install pages, directory listings, login panels, 404 pages from a host that should exist.' },
+      { ph:'passive', t:'Screenshot the estate', cmd:'gowitness file -f live.txt -P shots/', look:'Which host is a forgotten copy of the main app.' },
+      { ph:'active', t:'Takeover candidates', cmd:'nuclei -l subs.txt -t http/takeovers/ -rl 10', look:'A dangling CNAME answering with the provider error page. Do not claim the resource.' },
+      { ph:'active', t:'TLS and certs', cmd:'tlsx -l subs.txt -silent -san -cn -expired', look:'Expired or mismatched certs on a host the program owns.' },
+      { ph:'intrusive', t:'Ports on the in-scope hosts', cmd:'nmap -sV -Pn -T3 -p 80,443,8080,8443,22,3306,6379 -iL resolved.txt', look:'Only if the policy allows scanning. Databases and caches reachable from the internet are the prize.' }
+    ],
+    domain: [
+      { ph:'passive', t:'All the records', cmd:'dig +short A AAAA MX TXT NS CAA TARGET', look:'Records pointing at a service that no longer exists.' },
+      { ph:'passive', t:'Zone transfer', cmd:'dig AXFR @$(dig +short NS TARGET | head -1) TARGET', look:'A full zone means every host at once. Most refuse.' },
+      { ph:'active', t:'TLS posture', cmd:'testssl.sh --quiet TARGET', look:'Weak protocols, expired chain, no HSTS.' },
+      { ph:'active', t:'Email posture', cmd:'dig +short TXT TARGET | grep -i spf', look:'Softfail with no DMARC. Only report it if the program pays for it.' }
+    ],
+    mobile: [
+      { ph:'passive', t:'Unpack the APK', cmd:'apktool d app.apk -o apk/ && jadx -d src/ app.apk', look:'Endpoints, SDKs, feature flags, hardcoded hosts.' },
+      { ph:'passive', t:'Grep for secrets', cmd:'grep -rEi "api[_-]?key|secret|token|password" src/ | head -50', look:'A live key in the client is a finding; a public SDK key is not.' },
+      { ph:'passive', t:'Read the manifest', cmd:'grep -E "exported|debuggable|allowBackup|usesCleartextTraffic" apk/AndroidManifest.xml', look:'exported=true on an activity that takes data from an intent.' },
+      { ph:'active', t:'Watch the traffic', cmd:'mitmproxy -p 8080  # then set the device proxy and install the CA', look:'What the app sends, and whether pinning blocks you.' },
+      { ph:'intrusive', t:'Runtime inspection', cmd:'objection -g com.example.app explore', look:'What is in memory and on disk while signed in. Needs a rooted or patched device.' }
+    ],
+    desktop: [
+      { ph:'passive', t:'Unpack an Electron build', cmd:'npx asar extract app.asar out/ && ls out/', look:'The main process code, IPC handlers, update URLs.' },
+      { ph:'passive', t:'Strings for endpoints and keys', cmd:'strings binary | grep -Ei "https?://|api_key|secret" | sort -u', look:'Internal hosts and embedded credentials.' },
+      { ph:'active', t:'Watch local traffic and ports', cmd:'sudo lsof -iTCP -sTCP:LISTEN -P -n | grep -i appname', look:'A local port with no auth that the web UI trusts.' }
+    ],
+    source: [
+      { ph:'passive', t:'Clone and map', cmd:'git clone REPO && cd repo && git log --oneline | head -20', look:'The auth middleware and every handler that reads an object by id.' },
+      { ph:'passive', t:'Secrets in history', cmd:'trufflehog git file://. --only-verified', look:'A key that still works is a real finding; a dead one is a cleanup note.' },
+      { ph:'passive', t:'Static analysis', cmd:'semgrep --config auto .', look:'Input reaching a sink: query building, exec, template render, path join.' },
+      { ph:'active', t:'Dangerous calls', cmd:'grep -rnE "exec\\(|eval\\(|innerHTML|pickle.loads|yaml.load" . | head -40', look:'Whether the input is user controlled and reachable.' }
+    ],
+    host: [
+      { ph:'passive', t:'What is answering', cmd:'curl -sI http://HOST && curl -skI https://HOST', look:'Server header, redirect target, default page.' },
+      { ph:'passive', t:'TLS', cmd:'testssl.sh --quiet HOST:443', look:'Expired, self-signed, weak ciphers.' },
+      { ph:'active', t:'Service versions', cmd:'nmap -sV -Pn -T3 HOST', look:'Only if the policy allows it. Old versions with a public CVE are the lead.' },
+      { ph:'active', t:'Exposed endpoints', cmd:'for p in /metrics /health /actuator /server-status /.git/config; do echo "== $p"; curl -s -o /dev/null -w "%{http_code}\\n" https://HOST$p; done', look:'A 200 on /metrics or /.git/config is usually a report on its own.' }
+    ],
+    other: [
+      { ph:'passive', t:'Confirm what it is', cmd:'curl -sI https://TARGET', look:'What the service claims to be, and which of the other checklists fits it.' }
+    ]
+  };
+
+  /* Turn raw tool output into candidate leads. Pure text parsing, no network. */
+  function parseToolOutput(text) {
+    var out = [], seen = {};
+    function add(kind, value, detail, extra) {
+      var k = kind + '|' + value;
+      if (!value || seen[k]) return;
+      seen[k] = 1;
+      out.push({ id: 'c_' + Math.random().toString(36).slice(2, 8), kind: kind, value: value, detail: detail || '', extra: extra || '', status: 'new' });
+    }
+    var TAKEOVER = /(no such app|there isn.t a github pages site here|nosuchbucket|no such bucket|project not found|repository not found|heroku \| no such app|unrecognized domain|does not exist in our system|fastly error: unknown domain|this domain is not configured)/i;
+    var HOST = /^(?:\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
+    var URLRE = /https?:\/\/[^\s'"<>\]\)]+/i;
+
+    String(text || '').split(/\r?\n/).forEach(function (raw) {
+      var line = raw.trim();
+      if (!line || line.length > 400) return;
+      var m, host, status, title;
+
+      // httpx: https://host [200] [Title] [tech]
+      m = line.match(/^(https?:\/\/[^\s\[]+)\s*\[(\d{3})\]\s*(?:\[([^\]]*)\])?/);
+      if (m) {
+        if (TAKEOVER.test(line)) {
+          add('takeover', m[1].replace(/^https?:\/\//, '').replace(/\/.*$/, ''), 'HTTP ' + m[2] + (m[3] ? ' · ' + m[3] : ''));
+        } else {
+          add('host', m[1], 'HTTP ' + m[2] + (m[3] ? ' · ' + m[3] : ''), m[2]);
+        }
+        return;
+      }
+      // takeover phrasing anywhere in the line
+      if (TAKEOVER.test(line)) {
+        m = line.match(URLRE);
+        host = m ? m[0] : line.split(/\s+/)[0];
+        add('takeover', host.replace(/^https?:\/\//, '').replace(/\/.*$/, ''), line.slice(0, 140));
+        return;
+      }
+      // nuclei: [template-id] [proto] [severity] url
+      m = line.match(/^\[([a-z0-9\-_:.]+)\]\s*\[[a-z]+\]\s*\[([a-z]+)\]\s*(\S+)/i);
+      if (m) {
+        add('nuclei', m[3], m[1] + ' · ' + m[2].toUpperCase(), m[2]);
+        return;
+      }
+      // ffuf: path [Status: 200, Size: 1234, Words: 12, Lines: 3]
+      m = line.match(/^(\S+)\s*\[Status:\s*(\d{3})/i);
+      if (m) {
+        add('path', m[1], 'HTTP ' + m[2], m[2]);
+        return;
+      }
+      // gobuster / dirb: /admin (Status: 200) [Size: 1234]
+      m = line.match(/^(\/\S*)\s+\(Status:\s*(\d{3})\)/i);
+      if (m) {
+        add('path', m[1], 'HTTP ' + m[2], m[2]);
+        return;
+      }
+      // nmap-ish: 80/tcp open http
+      m = line.match(/^(\d{1,5})\/tcp\s+open\s+(\S+)/);
+      if (m) {
+        add('port', m[1] + '/tcp', m[2]);
+        return;
+      }
+      // host:port
+      m = line.match(/^([a-z0-9.-]+\.[a-z]{2,}):(\d{2,5})$/i);
+      if (m) {
+        add('host', m[1], 'port ' + m[2]);
+        return;
+      }
+      // bare hostname
+      if (HOST.test(line)) { add('subdomain', line.toLowerCase(), ''); return; }
+      // a url with a path but no metadata
+      m = line.match(/^(https?:\/\/\S+)$/i);
+      if (m) { add('url', m[1], ''); return; }
+    });
+    return out;
+  }
+
   global.WBData = {
     ASSET_TYPES: ASSET_TYPES,
     CHECKS: CHECKS,
     STATUSES: STATUSES,
     POLICY_RULES: POLICY_RULES,
-    VULN_TYPES: VULN_TYPES
+    VULN_TYPES: VULN_TYPES,
+    COMMANDS: COMMANDS,
+    parseToolOutput: parseToolOutput
   };
 })(window);
