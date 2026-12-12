@@ -7,6 +7,9 @@
 <title>Workbench — bug bounty program workbench</title>
 <meta name="description" content="Turn a bug bounty program's scope into a testing plan: per-asset checklists, a findings tracker and a submission-ready report.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230c1118'/%3E%3Cpath d='M16 5l9 4v7c0 6-4 9.5-9 11-5-1.5-9-5-9-11V9l9-4z' fill='none' stroke='%2338e08b' stroke-width='2'/%3E%3Ccircle cx='16' cy='15' r='3' fill='%2338e08b'/%3E%3Cpath d='M16 8v3M16 19v3M9 15h3M20 15h3' stroke='%2338e08b' stroke-width='2'/%3E%3C/svg%3E">
+<script>/* set direction before first paint so RTL never reflows after layout */
+(function(){try{var m=/[?&]lang=(ar|en)/.exec(location.search);var l=m?m[1]:localStorage.getItem('bbw.lang');if(l==='ar'){document.documentElement.lang='ar';document.documentElement.dir='rtl';}}catch(e){}})();
+</script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -28,6 +31,10 @@
       <label class="sr" for="program-select">Active program</label>
       <select id="program-select" class="select prog-select"></select>
       <span id="save-state" class="save" aria-live="polite">Saved</span>
+      <div class="langs" role="group" aria-label="Language">
+        <button type="button" data-lang="en" class="on">EN</button>
+        <button type="button" data-lang="ar">ع</button>
+      </div>
       <button type="button" class="btn icon" id="menu-btn" aria-label="Data and backups" aria-expanded="false" aria-haspopup="true">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="4" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="10" cy="16" r="1.6"/></svg>
       </button>
@@ -62,6 +69,7 @@
 
 <script src="checklists.js"></script>
 <script src="recon.js"></script>
+<script src="i18n.js"></script>
 <script src="cvss.js"></script>
 <script src="app.js"></script>
 </body>
