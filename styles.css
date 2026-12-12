@@ -316,3 +316,24 @@ code.k{background:var(--panel-3);border:1px solid var(--line-2);border-radius:5p
 
 .recon-log{margin-top:10px;font-family:var(--mono);font-size:11px;line-height:1.6;color:var(--muted);background:#080c11;border:1px solid var(--line);border-radius:7px;padding:8px 10px;max-height:160px;overflow:auto}
 .recon-log div{padding:1px 0}
+
+/* language switch */
+.langs{display:flex;border:1px solid var(--line-2);border-radius:8px;overflow:hidden;flex:none}
+.langs button{appearance:none;background:transparent;border:0;padding:5px 9px;font-size:11.5px;font-weight:650;color:var(--dim);cursor:pointer;line-height:1.2}
+.langs button.on{background:var(--panel-3);color:var(--text)}
+.langs button + button{border-inline-start:1px solid var(--line-2)}
+
+/* RTL */
+/* font override removed for test */
+[dir="rtl"] .menu{right:auto;left:0}
+[dir="rtl"] .asset.open .chev{transform:rotate(180deg)}
+[dir="rtl"] .asset .chev{transform:rotate(180deg)}
+[dir="rtl"] .asset.open .chev{transform:rotate(90deg)}
+[dir="rtl"] .select{background-position:left 10px center;padding:9px 11px 9px 30px}
+[dir="rtl"] .st{background-position:left 7px center;padding:5px 8px 5px 22px}
+[dir="rtl"] .sect > summary:before{content:'◂'}
+[dir="rtl"] .sect[open] > summary:before{transform:rotate(-90deg)}
+[dir="rtl"] .cvss-vec,[dir="rtl"] .cmd-code,[dir="rtl"] .asset-raw,[dir="rtl"] .cand-v,[dir="rtl"] pre.md{direction:ltr;text-align:left}
+[dir="rtl"] .toast{left:auto;right:50%;transform:translateX(50%)}
+[dir="rtl"] .notebtn{justify-content:flex-start}
+[dir="rtl"] .f > span,[dir="rtl"] .f-lab{letter-spacing:0}
