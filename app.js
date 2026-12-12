@@ -5,7 +5,7 @@
   var D = window.WBData, C = window.CVSS;
   var KEY = 'bbw.v1', AKEY = 'bbw.gemini';
   var state = load();
-  var ui = { tab: 'program', open: {}, sheet: null, repId: null, filter: 'all', q: '', aiBusy: false, aiOut: '', aiTarget: null };
+  var ui = { tab: 'program', open: {}, out: {}, outOpen: {}, notesOpen: {}, sheet: null, repId: null, filter: 'all', q: '', aiBusy: false, aiOut: '', aiTarget: null, undo: null };
 
   /* ---------- helpers ---------- */
   function uid(p) { return p + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3); }
@@ -355,6 +355,52 @@
       (list.length ? list.map(assetCard).join('') : '<div class="empty"><b>Nothing matches</b>Clear the filter to see every asset.</div>');
   }
 
+  var PHASES = [
+    ['passive', 'Passive', 'Reads public data. Safe to run.'],
+    ['active', 'Active', 'Sends probes to the target. Only if the policy allows it.'],
+    ['intrusive', 'Intrusive', 'Can change data or draw attention. Confirm the policy first.']
+  ];
+
+  function commandSection(a) {
+    var cmds = (D.COMMANDS[a.type] || D.COMMANDS.other);
+    var body = PHASES.map(function (ph) {
+      var items = cmds.filter(function (c) { return c.ph === ph[0]; });
+      if (!items.length) return '';
+      return '<div class="cat"><div class="cat-h">' + ph[1] + '<span style="font-weight:500;letter-spacing:0;text-transform:none;color:var(--dim)">· ' + esc(ph[2]) + '</span></div>' +
+        items.map(function (c, i) {
+          var id = a.id + ':' + ph[0] + ':' + i;
+          return '<div class="cmd"><div class="cmd-t">' + esc(c.t) + '</div>' +
+            '<div class="cmd-row"><code class="cmd-code" id="cmd-' + id + '">' + esc(c.cmd) + '</code>' +
+            '<button type="button" class="btn sm" data-copy-cmd="' + esc(c.cmd) + '">Copy</button></div>' +
+            '<div class="cmd-look">Look for: ' + esc(c.look) + '</div></div>';
+        }).join('') + '</div>';
+    }).join('');
+    return '<details class="sect"><summary>Commands to run<em>' + cmds.length + '</em></summary><div class="sect-b">' +
+      '<p class="hint" style="margin-bottom:10px">Run these on your own machine. TARGET is this asset: <code class="k">' + esc(a.raw) + '</code>. Passive first, always.</p>' +
+      body + '</div></details>';
+  }
+
+  function parserSection(a) {
+    var cands = a.cands || [];
+    var open = cands.filter(function (c) { return c.status === 'new'; });
+    return '<details class="sect"' + (ui.outOpen[a.id] ? ' open' : '') + '><summary>Paste tool output<em>' + (open.length ? open.length : '') + '</em></summary><div class="sect-b">' +
+      '<p class="hint" style="margin-bottom:10px">Paste the raw output of any command above. It reads subdomains, live hosts, takeover pages, exposed paths, open ports and nuclei hits into candidate leads. Nothing leaves this browser.</p>' +
+      '<textarea class="ta mono" data-out="' + a.id + '" rows="5" placeholder="https://dev.example.com [200] [Dev portal]&#10;/admin [Status: 200, Size: 1204]&#10;[CVE-2021-44228] [http] [critical] https://app.example.com/api">' + esc(ui.out[a.id] || '') + '</textarea>' +
+      '<div class="row" style="margin-top:8px"><button type="button" class="btn primary sm" data-parse="' + a.id + '">Read the output</button>' +
+      (cands.length ? '<button type="button" class="btn sm ghost" data-clear-cands="' + a.id + '">Clear leads</button>' : '') +
+      '<span class="hint" style="margin:0">' + (cands.length ? cands.length + ' leads · ' + open.length + ' waiting' : '') + '</span></div>' +
+      (cands.length ? '<div class="cands">' + cands.map(function (c) {
+        return '<div class="cand' + (c.status !== 'new' ? ' done' : '') + '">' +
+          '<span class="pill" data-kind="' + c.kind + '">' + c.kind + '</span>' +
+          '<div class="cand-main"><div class="cand-v">' + esc(c.value) + '</div>' + (c.detail ? '<div class="cand-d">' + esc(c.detail) + '</div>' : '') + '</div>' +
+          (c.status === 'new'
+            ? '<button type="button" class="btn sm" data-accept-cand="' + a.id + '|' + c.id + '">Accept</button><button type="button" class="btn sm ghost" data-dismiss-cand="' + a.id + '|' + c.id + '">Dismiss</button>'
+            : '<span class="dim" style="font-size:11.5px">' + (c.status === 'accepted' ? 'in findings' : 'dismissed') + '</span>') +
+        '</div>';
+      }).join('') + '</div>' : '') +
+      '</div></details>';
+  }
+
   function assetCard(a) {
     var ty = D.ASSET_TYPES[a.type] || D.ASSET_TYPES.other;
     var s = assetStats(a);
@@ -376,6 +422,7 @@
             '<input class="inp" data-anote="' + a.id + '" value="' + esc(a.note || '') + '" placeholder="Where it sits, what it is for, login you have" autocomplete="off"></label>' +
           '<button type="button" class="btn sm danger" data-del-asset="' + a.id + '" style="align-self:flex-end">Remove</button>' +
         '</div>' +
+        commandSection(a) + parserSection(a) +
         cats.map(function (cat) {
           var items = groups[cat];
           var done = items.filter(function (c) { var st = a.checks[c.id] && a.checks[c.id].s; return st && st !== 'todo' && st !== 'testing'; }).length;
@@ -935,6 +982,43 @@
     }
   }
 
+  function acceptCandidate(assetId, candId) {
+    var p = prog(), a = assetById(p, assetId);
+    if (!p || !a) return;
+    var c = (a.cands || []).filter(function (x) { return x.id === candId; })[0];
+    if (!c) return;
+    var f = newFinding(p);
+    f.assetId = a.id;
+    var titles = {
+      takeover: 'Possible subdomain takeover: ',
+      nuclei: 'Templated hit on ',
+      path: 'Exposed path: ',
+      port: 'Open port ',
+      host: 'Live host: ',
+      subdomain: 'Subdomain in scope: ',
+      url: 'Endpoint: '
+    };
+    f.title = (titles[c.kind] || 'Lead: ') + c.value;
+    var map = { takeover: 'takeover', path: 'info-disc', nuclei: 'other', port: 'info-disc', host: 'other', subdomain: 'other', url: 'other' };
+    var vt = D.VULN_TYPES.filter(function (x) { return x.id === map[c.kind]; })[0];
+    if (vt) {
+      f.type = vt.id; f.category = vt.cat;
+      var v = C.parse(vt.cvss); if (v) f.cvss = v;
+      f.remediation = vt.rem;
+    }
+    if (c.kind === 'nuclei' && c.extra) {
+      var sev = String(c.extra).toLowerCase();
+      if (sev === 'critical' || sev === 'high') f.category = 'Injection';
+    }
+    f.description = 'Candidate lead from tool output' + (c.detail ? ' (' + c.detail + ')' : '') + '. Confirm it by hand before writing it up: reproduce it, capture the request and response, and check it is in scope.';
+    f.evidence = c.detail || '';
+    c.status = 'accepted';
+    save();
+    ui.tab = 'findings';
+    render();
+    toast('Added to findings as a draft.');
+  }
+
   function onField(e) {
     var t = e.target;
     if (!t || !t.getAttribute) return;
@@ -1024,6 +1108,7 @@
       if (f5) { f5.pc = f5.pc || {}; f5.pc[t.getAttribute('data-pc')] = t.checked; save(); render(); }
       return;
     }
+    if (t.hasAttribute('data-out')) { ui.out[t.getAttribute('data-out')] = t.value; return; }
     if (t.id === 'scope-q') { ui.q = t.value; render(); var q2 = el('scope-q'); if (q2) { q2.focus(); q2.setSelectionRange(q2.value.length, q2.value.length); } return; }
     if (t.id === 'scope-filter') { ui.filter = t.value; render(); return; }
     if (t.id === 'program-select') { state.activeId = t.value; ui.repId = null; save(); render(); return; }
@@ -1057,6 +1142,40 @@
       }
       if (!t.closest('#menu')) el('menu').hidden = true;
 
+      if ((n = t.closest('[data-copy-cmd]'))) { copyText(n.getAttribute('data-copy-cmd'), 'Command copied.'); return; }
+      if ((n = t.closest('[data-parse]'))) {
+        var ap = prog(), aa = assetById(ap, n.getAttribute('data-parse'));
+        if (!aa) return;
+        var found = D.parseToolOutput(ui.out[aa.id] || '');
+        aa.cands = aa.cands || [];
+        var have = {};
+        aa.cands.forEach(function (c) { have[c.kind + '|' + c.value] = 1; });
+        var fresh = found.filter(function (c) { return !have[c.kind + '|' + c.value]; });
+        aa.cands = aa.cands.concat(fresh);
+        ui.outOpen[aa.id] = true;
+        save(); render();
+        toast(fresh.length ? fresh.length + ' new lead' + (fresh.length > 1 ? 's' : '') + ' from the output' : (found.length ? 'Those leads are already listed.' : 'Nothing recognisable in that output.'));
+        return;
+      }
+      if ((n = t.closest('[data-accept-cand]'))) {
+        var parts2 = n.getAttribute('data-accept-cand').split('|');
+        acceptCandidate(parts2[0], parts2[1]);
+        return;
+      }
+      if ((n = t.closest('[data-dismiss-cand]'))) {
+        var parts3 = n.getAttribute('data-dismiss-cand').split('|');
+        var ad = assetById(prog(), parts3[0]);
+        if (ad) {
+          ad.cands = (ad.cands || []).map(function (c) { if (c.id === parts3[1]) c.status = 'dismissed'; return c; });
+          save(); render();
+        }
+        return;
+      }
+      if ((n = t.closest('[data-clear-cands]'))) {
+        var ac = assetById(prog(), n.getAttribute('data-clear-cands'));
+        if (ac) { ac.cands = []; save(); render(); }
+        return;
+      }
       if ((n = t.closest('[data-act]'))) { doAct(n.getAttribute('data-act'), n); return; }
       if ((n = t.closest('[data-tab]'))) { ui.tab = n.getAttribute('data-tab'); ui.sheet = null; render(); return; }
       if ((n = t.closest('[data-close-sheet]'))) { closeSheet(); return; }
@@ -1152,13 +1271,16 @@
 
   /* ---------- boot ---------- */
   function init() {
-    ui.notesOpen = {};
+    ui.notesOpen = ui.notesOpen || {};
+    ui.out = ui.out || {};
+    ui.outOpen = ui.outOpen || {};
     bind();
     var qs = new URLSearchParams(location.search);
     if (qs.get('demo') === '1' && !state.programs.length) loadDemo();
     if (qs.get('tab')) ui.tab = qs.get('tab');
     if (qs.get('sheet') === '1' && state.findings[0]) ui.sheet = { type: 'finding', id: state.findings[0].id };
     if (qs.get('openall') === '1' && state.programs[0]) state.programs[0].assets.forEach(function (a) { ui.open[a.id] = true; });
+    if (qs.get('expand') === '1') setTimeout(function () { Array.prototype.forEach.call(document.querySelectorAll('details.sect'), function (d) { d.open = true; }); }, 60);
     if (qs.get('new') === '1' && !state.programs.length) { /* leave empty state for screenshots */ }
     render();
   }
