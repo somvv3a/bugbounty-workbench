@@ -158,6 +158,7 @@
     };
     state.programs.unshift(p);
     state.activeId = p.id;
+    save();
     return p;
   }
 
@@ -436,6 +437,7 @@
       evidence: '', pc: {}, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
     };
     state.findings.unshift(f);
+    save();
     return f;
   }
 
@@ -849,6 +851,7 @@
     f.evidence = 'Request:\nGET /v2/invoices/884219 HTTP/1.1\nHost: api.example.com\nAuthorization: Bearer <attacker token>\n\nResponse: 200 OK\n{"id":884219,"tenant":"victim-co","billing_name":"...","card_last4":"4242", ...}\n\nSame request with the attacker\'s own id 884102 returns 200 OK and their own invoice.';
     state.findings.unshift(f);
     state.findings = state.findings.filter(function (x, i, arr) { return arr.findIndex(function (y) { return y.id === x.id; }) === i; });
+    save();
     return p;
   }
 
